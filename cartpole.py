@@ -5,6 +5,7 @@ Purpose: Trying to carry out a Reinforcement Learning in Torch.
 Reference: https://pytorch.org/tutorials/intermediate/reinforcement_q_learning.html
 """
 from collections import namedtuple, deque
+import random
 
 import torch
 import gymnasium as gym
@@ -35,4 +36,19 @@ class ReplayMemory:
     def __len__(self) -> int:
         return len(self.memory)
 
+class DQN(torch.nn.Module):
+    def __init__(self, n_observations: int, n_actions: int):
+        self.linear_0 = torch.nn.Linear(n_observations, 128)
+        self.linear_1 = torch.nn.Linear(128, 128)
+        self.linear_2 = torch.nn.Linear(128, n_actions)
+        self.relu = torch.nn.ReLU()
     
+    def forward(self, x) -> torch.tensor:
+        """Returns one or batch of pairs of floats: (prob_left, prob_right)"""
+        y = self.linear_0(x)
+        y = self.relu(y)
+        y = self.linear_1(y)
+        y = self.relu(y)
+        y = self.linear_2(y)
+        return y
+
