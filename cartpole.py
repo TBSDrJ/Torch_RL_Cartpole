@@ -17,9 +17,11 @@ All four values start randomly chosen -0.05 to 0.05.
 """
 from collections import namedtuple, deque
 import random
+import math
 
 import torch
 import gymnasium as gym
+import numpy as np
 
 torch.set_default_device("mps")
 
@@ -30,11 +32,11 @@ Transition = namedtuple('Transition',
 )
 
 class ReplayMemory:
-    def __init__(self, max_lenth: int):
+    def __init__(self, max_length: int):
         self.memory = deque([], maxlen=max_length)
     
-    def append(self, state: gym.spaces.box.Box, action: int, 
-            next_state: gym.spaces.box.Box, reward: int) -> None:
+    def append(self, state: gym.spaces.box.Box, action: torch.int64, 
+            next_state: gym.spaces.box.Box, reward: torch.int64) -> None:
         """Append a Transition to the memory."""
         self.memory.append(Transition(state, action, next_state, reward))
 
@@ -51,11 +53,13 @@ class DQN(torch.nn.Module):
         self.linear_0 = torch.nn.Linear(n_observations, 128)
         self.linear_1 = torch.nn.Linear(128, 128)
         self.linear_2 = torch.nn.Linear(128, n_actions)
-        # This has the same effect as ReLU.  See note at the end of the code.
-        self.relu = torch.nn.ELU(alpha=0)
+        # Ended up getting the same warning on ELU that I got on ReLU.
+        self.relu = torch.nn.ReLU()
     
     def forward(self, x) -> torch.tensor:
         """Returns one or batch of pairs of floats: (prob_left, prob_right)"""
+        if isinstance(x, np.ndarray):
+            x = torch.tensor(x)
         y = self.linear_0(x)
         y = self.relu(y)
         y = self.linear_1(y)
@@ -72,23 +76,33 @@ target_net = DQN(n_observations, n_actions)
 # Make it so both networks start with the exact same state/weights.
 target_net.load_state_dict(policy_net.state_dict())
 
+# This is similar to Adam, but with a couple of variations.  Not sure how
+#    much different it will turn out to be in terms of effectiveness.
+optimizer = torch.optim.AdamW(policy_net.parameters(), lr = 0.0001,
+        amsgrad=True)
+memory = ReplayMemory(10000)
 
+def select_action(state: gym.spaces.box.Box, steps: int) -> torch.int64:
+    """Return an action.
+    
+    Some actions are chosen randomly, some predicted by the model.  Earlier
+    in the process, choose randomly more often, following an exponential
+    decay in the likelihood of whether to choose randomly or from model."""
+    prob = random.random()
+    start_thresh = 0.9
+    end_thresh = 0.05
+    decay_steps = 1000
+    threshold = end_thresh + (start_thresh - end_thresh) * (math.exp(
+            -1. * steps / decay_steps))
+    if prob > threshold:
+        print("network")
+        print(policy_net(state))
+        with torch.no_grad():
+            # Original documentation has max(1), I think this is a difference
+            #    due to my gymnasium library being v.1.x and theirs being 
+            #    v.0.x, but that's just a guess.
+            return policy_net(state).max(0).indices.view(1, 1)
+    else:
+        print("random")
+        return torch.tensor([[env.action_space.sample()]], dtype=torch.int64)
 
-
-
-
-"""
-On ReLU/ELU activation:
-I am currently running Mac OS 13 and don't want to upgrade to OS 14 in the
-middle of a school year in case disaster strikes when I upgrade.  ReLU is not
-properly implemented for mps device in Torch until OS 14, so if I use ReLU in
-a model, it falls back to CPU for these calculations.  I'm not sure how much
-this matters on mps -- on cuda, it would be a huge impact because all the
-values would have to get copied from GPU memory to RAM, operated on, then 
-copied back.  With mps, the RAM is integrated, so it might not matter a lot, 
-but it still might need to get moved, which would be expensive.  But ELU does
-not trigger this warning, and an ELU with alpha=0 has the exact same effect
-as a ReLU, so I'll go with that for now.  Computing the exp(x) in the ELU might
-actually take longer than the switch to CPU for ReLU, I'll have to test that 
-out later.
-"""
