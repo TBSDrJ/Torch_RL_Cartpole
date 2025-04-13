@@ -18,6 +18,7 @@ All four values start randomly chosen -0.05 to 0.05.
 from collections import namedtuple, deque
 import random
 import math
+from pprint import pprint
 
 import torch
 import gymnasium as gym
@@ -30,6 +31,8 @@ env = gym.make("CartPole-v1")
 Transition = namedtuple('Transition', 
         ('state', 'action', 'next_state', 'reward')
 )
+
+BATCH_SIZE = 16
 
 class ReplayMemory:
     def __init__(self, max_length: int):
@@ -47,13 +50,15 @@ class ReplayMemory:
     def __len__(self) -> int:
         return len(self.memory)
 
+    def __getitem__(self, i: int) -> Transition:
+        return self.memory[i]
+
 class DQN(torch.nn.Module):
     def __init__(self, n_observations: int, n_actions: int):
         super().__init__()
         self.linear_0 = torch.nn.Linear(n_observations, 128)
         self.linear_1 = torch.nn.Linear(128, 128)
         self.linear_2 = torch.nn.Linear(128, n_actions)
-        # Ended up getting the same warning on ELU that I got on ReLU.
         self.relu = torch.nn.ReLU()
     
     def forward(self, x) -> torch.tensor:
@@ -95,14 +100,76 @@ def select_action(state: gym.spaces.box.Box, steps: int) -> torch.int64:
     threshold = end_thresh + (start_thresh - end_thresh) * (math.exp(
             -1. * steps / decay_steps))
     if prob > threshold:
-        print("network")
-        print(policy_net(state))
+        # print("select_action() using network")
+        # print(f"Return from policy_net: {policy_net(state)}")
         with torch.no_grad():
             # Original documentation has max(1), I think this is a difference
             #    due to my gymnasium library being v.1.x and theirs being 
             #    v.0.x, but that's just a guess.
             return policy_net(state).max(0).indices.view(1, 1)
     else:
-        print("random")
+        # print("select_action() using random")
         return torch.tensor([[env.action_space.sample()]], dtype=torch.int64)
 
+def optimize_model() -> None:
+    """Perform optimization for one training step.
+    
+    There are several details that I don't fully understand yet.
+    The batching worked differently for me that what they show."""
+    if len(memory) < BATCH_SIZE:
+        return
+    transitions = memory.random_sample(BATCH_SIZE)
+    # This sets up the batches inside the Transition instead of outside --
+    # Instead of having a batch of Transitions, you have a Transition, where
+    #    each field is a batch of states/actions/rewards
+    # This allows us to access eg all of the next_states using batch.next_state
+    batch = Transition(*zip(*transitions))
+    # pprint(transitions)
+    # pprint(zip(*transitions))
+    # pprint(batch)
+    # Set up a list of True/False, showing if simulation ended on this step.
+    non_final_mask = torch.tensor(tuple(map(lambda s: s is not None, 
+            batch.next_state)), dtype=torch.bool)
+    # print(non_final_mask)
+    non_final_next_states = [s for s in batch.next_state if s is not None]
+    non_final_next_states = torch.cat(non_final_next_states).reshape(
+                (len(non_final_next_states), 4))
+    # print(non_final_next_states)
+    # This next one should = BATCH_SIZE
+    # print(non_final_mask.shape)
+    # This next one should = (BATCH_SIZE - n), 4, n = # of Final states
+    # So, if you have BATCH_SIZE=16, and 1 False, you get [60]
+    # print(non_final_next_states.shape)
+    state_batch = torch.cat(batch.state).reshape((BATCH_SIZE, 4))
+    action_batch = torch.cat(batch.action)
+    reward_batch = torch.cat(batch.reward)
+    # Here, they say they are calculating Q(s_t, a). For now, I'm taking their
+    #    word for it.
+    state_action_values = policy_net(state_batch)
+    # print(state_action_values)
+
+
+# Set up enough to be able to call optimize_model() so we can test.
+start_state = torch.tensor(state)
+terminated = False
+i = 0
+# for i in range(BATCH_SIZE):
+while not terminated or i < BATCH_SIZE:
+    i += 1
+    action = select_action(start_state, 0)
+    # As far as I can tell, both truncated and info are never used in Cartpole
+    end_state, reward, terminated, truncated, info = env.step(action.item())
+    end_state = torch.tensor(end_state)
+    if terminated or truncated:
+        start_state, info = env.reset()
+        start_state = torch.tensor(start_state, dtype=torch.float32)
+        end_state = None
+        # The tutorial does not have reward=0 here, but I think it's better.
+        reward = torch.tensor([0], dtype=torch.float32)
+    else:
+        start_state = end_state
+        reward = torch.tensor([reward], dtype=torch.float32)
+    memory.append(start_state, action, end_state, reward)
+# print(memory[-1])
+# print(env.step(select_action(start_state, 0).item()))
+optimize_model()
