@@ -118,6 +118,8 @@ def optimize_model() -> None:
     The batching worked differently for me that what they show."""
     if len(memory) < BATCH_SIZE:
         return
+    # How much to discount future rewards per step
+    discount = 0.99 
     transitions = memory.random_sample(BATCH_SIZE)
     # This sets up the batches inside the Transition instead of outside --
     # Instead of having a batch of Transitions, you have a Transition, where
@@ -137,8 +139,8 @@ def optimize_model() -> None:
     # print(non_final_next_states)
     # This next one should = BATCH_SIZE
     # print(non_final_mask.shape)
-    # This next one should = (BATCH_SIZE - n), 4, n = # of Final states
-    # So, if you have BATCH_SIZE=16, and 1 False, you get [60]
+    # This next one should = ((BATCH_SIZE - n), 4), n = # of Final states
+    # So, if you have BATCH_SIZE=16, and 1 False, you get [15, 4].
     # print(non_final_next_states.shape)
     state_batch = torch.cat(batch.state).reshape((BATCH_SIZE, 4))
     action_batch = torch.cat(batch.action)
@@ -164,7 +166,32 @@ def optimize_model() -> None:
     state_action_values = policy_net(state_batch).gather(1, action_batch)
     # pprint(list(zip(state_action_values, action_batch)))
     # print(state_action_values.gather(1, action_batch))
+    
+    # This is computing V(s_{t+1}), which is related to expected values.
+    next_state_values = torch.zeros(BATCH_SIZE, dtype=torch.float32)
+    with torch.no_grad():
+        # By using non_final_mask, a 0.0 remains when a False is found.
+        next_state_values[non_final_mask] = target_net(
+                non_final_next_states).max(1).values
+    # pprint(list(zip(target_net(non_final_next_states), non_final_mask)))
+    # print(next_state_values)
 
+    # These are the expected Q values from the network, which we will compare
+    #   to the Q values from the actions.
+    expected_state_action_values = (next_state_values * discount) + reward_batch
+    # print(expected_state_action_values.shape)
+    # print(expected_state_action_values.unsqueeze(1).shape)
+
+    # unsqueeze adds a dimension here, making a tensor of shape [16] to [16,1]
+    loss = torch.nn.HuberLoss()(state_action_values, 
+            expected_state_action_values.unsqueeze(1))
+
+    optimizer.zero_grad()
+    loss.backward()
+    # If any parameters get a gradient value more than 100 away from zero, then
+    #   clip it to 100.
+    torch.nn.utils.clip_grad_value_(policy_net.parameters(), 100)
+    optimizer.step()
 
 # Set up enough to be able to call optimize_model() so we can test.
 start_state = torch.tensor(state)
