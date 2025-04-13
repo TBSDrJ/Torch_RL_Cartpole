@@ -143,10 +143,27 @@ def optimize_model() -> None:
     state_batch = torch.cat(batch.state).reshape((BATCH_SIZE, 4))
     action_batch = torch.cat(batch.action)
     reward_batch = torch.cat(batch.reward)
-    # Here, they say they are calculating Q(s_t, a). For now, I'm taking their
-    #    word for it.
-    state_action_values = policy_net(state_batch)
-    # print(state_action_values)
+    """
+    Here, they say they are calculating Q(s_t, a).  What this seems to mean: 
+    Notice in the line of code below: 
+        0. This is the Q from the name "Deep Q Network."
+        1. The action_batch contains the chosen action, 0 or 1, one for each
+        entry in the batch.
+        2. The policy_net(state_batch) contains the outputs from the network
+        where the action was chosen from, which means it is a length 2 tensor
+        whose larger value was chosen to decide the action.
+        3. The gather() call means we are choosing the value from the network
+        output that was the one that gave us the action, which, if the network
+        was used to decide the action, would mean that it is the max of the two.
+        4. The question I have:
+            a. Some (most at the beginning) of the actions were chosen randomly,
+            not based on the network. So, the network output chosen might not
+            mean that it is the maximum, and in fact is entirely unrelated to
+            the action chosen. What does this mean for the training?
+    """
+    state_action_values = policy_net(state_batch).gather(1, action_batch)
+    # pprint(list(zip(state_action_values, action_batch)))
+    # print(state_action_values.gather(1, action_batch))
 
 
 # Set up enough to be able to call optimize_model() so we can test.
