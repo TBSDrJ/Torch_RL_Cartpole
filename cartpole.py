@@ -25,6 +25,7 @@ import gymnasium as gym
 import numpy as np
 
 torch.set_default_device("mps")
+torch.manual_seed(37)
 
 env = gym.make("CartPole-v1")
 
@@ -94,7 +95,7 @@ def select_action(state: gym.spaces.box.Box, steps: int) -> torch.int64:
             -1. * steps / decay_steps))
     if prob > threshold:
         with torch.no_grad():
-            return policy_net(state).max(0).indices.view(1, 1)
+            return policy_net(state).max(1).indices.view(1, 1)
     else:
         return torch.tensor([[env.action_space.sample()]], dtype=torch.int64)
 
@@ -108,6 +109,8 @@ def optimize_model() -> None:
     non_final_mask = torch.tensor(tuple(map(lambda s: s is not None, 
             batch.next_state)), dtype=torch.bool)
     non_final_next_states = [s for s in batch.next_state if s is not None]
+    if not non_final_next_states:
+        return
     non_final_next_states = torch.cat(non_final_next_states).reshape(
                 (len(non_final_next_states), 4))
     state_batch = torch.cat(batch.state).reshape((BATCH_SIZE, 4))
@@ -125,3 +128,45 @@ def optimize_model() -> None:
     loss.backward()
     torch.nn.utils.clip_grad_value_(policy_net.parameters(), 100)
     optimizer.step()
+    if float(loss):
+        return float(loss)
+    else:
+        return 0
+
+losses = []
+episode_durations = []
+for i in range(600):
+    print(f"{i}", end="\r")
+    state, info = env.reset()
+    state = torch.tensor([state], dtype=torch.float32)
+    steps = 0
+    terminated = truncated = False
+    ep_losses = []
+    while not terminated and not truncated:
+        action = select_action(state, steps + sum(episode_durations))
+        next_state, reward, terminated, truncated, info = env.step(
+                action.item())
+        if terminated or truncated:
+            next_state = None
+            reward = torch.tensor([0.], dtype=torch.float32)
+        else:
+            next_state = torch.tensor([next_state], dtype=torch.float32)
+            reward = torch.tensor([1.], dtype=torch.float32)
+        steps += 1
+        memory.append(state, action, next_state, reward)
+        state = next_state
+        ep_losses.append(optimize_model())
+        # Here they do a 'soft update' of target_net -- they take only 0.5% 
+        #   of the new policy_net weights, and keep 99.5% of the existing 
+        #   target_net.
+        target_state_dict = target_net.state_dict()
+        policy_state_dict = policy_net.state_dict()
+        for key in policy_state_dict:
+            target_state_dict[key] = (policy_state_dict[key] * 0.005 + 
+                    target_state_dict[key] * 0.995)
+        target_net.load_state_dict(target_state_dict)
+    if None not in ep_losses:
+        losses.append(sum(ep_losses)/len(ep_losses))
+    episode_durations.append(steps)
+print(episode_durations)
+print(losses)
