@@ -128,12 +128,7 @@ def optimize_model() -> None:
     loss.backward()
     torch.nn.utils.clip_grad_value_(policy_net.parameters(), 100)
     optimizer.step()
-    if float(loss):
-        return float(loss)
-    else:
-        return 0
 
-losses = []
 episode_durations = []
 for i in range(600):
     print(f"{i}", end="\r")
@@ -141,7 +136,6 @@ for i in range(600):
     state = torch.tensor([state], dtype=torch.float32)
     steps = 0
     terminated = truncated = False
-    ep_losses = []
     while not terminated and not truncated:
         action = select_action(state, steps + sum(episode_durations))
         next_state, reward, terminated, truncated, info = env.step(
@@ -155,7 +149,7 @@ for i in range(600):
         steps += 1
         memory.append(state, action, next_state, reward)
         state = next_state
-        ep_losses.append(optimize_model())
+        optimize_model()
         # Here they do a 'soft update' of target_net -- they take only 0.5% 
         #   of the new policy_net weights, and keep 99.5% of the existing 
         #   target_net.
@@ -165,8 +159,5 @@ for i in range(600):
             target_state_dict[key] = (policy_state_dict[key] * 0.005 + 
                     target_state_dict[key] * 0.995)
         target_net.load_state_dict(target_state_dict)
-    if None not in ep_losses:
-        losses.append(sum(ep_losses)/len(ep_losses))
     episode_durations.append(steps)
 print(episode_durations)
-print(losses)
