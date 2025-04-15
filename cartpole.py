@@ -81,7 +81,7 @@ policy_net = DQN(n_observations, n_actions)
 target_net = DQN(n_observations, n_actions)
 target_net.load_state_dict(policy_net.state_dict())
 
-optimizer = torch.optim.AdamW(policy_net.parameters(), lr = 0.0001,
+optimizer = torch.optim.AdamW(policy_net.parameters(), lr = 0.001,
         amsgrad=True)
 memory = ReplayMemory(10000)
 
@@ -99,7 +99,7 @@ def select_action(state: gym.spaces.box.Box, steps: int) -> torch.int64:
     else:
         return torch.tensor([[env.action_space.sample()]], dtype=torch.int64)
 
-def optimize_model() -> None:
+def optimize_model(lr_sch: torch.optim.lr_scheduler.LRScheduler) -> None:
     """Perform optimization for one training step."""
     if len(memory) < BATCH_SIZE:
         return
@@ -128,10 +128,12 @@ def optimize_model() -> None:
     loss.backward()
     torch.nn.utils.clip_grad_value_(policy_net.parameters(), 100)
     optimizer.step()
+    lr_sch.step()
 
+lr_sch = torch.optim.lr_scheduler.MultiplicativeLR(optimizer, 
+        lambda epoch: 0.9995)
 episode_durations = []
 for i in range(600):
-    print(f"{i}", end="\r")
     state, info = env.reset()
     state = torch.tensor([state], dtype=torch.float32)
     steps = 0
@@ -149,7 +151,7 @@ for i in range(600):
         steps += 1
         memory.append(state, action, next_state, reward)
         state = next_state
-        optimize_model()
+        optimize_model(lr_sch)
         # Here they do a 'soft update' of target_net -- they take only 0.5% 
         #   of the new policy_net weights, and keep 99.5% of the existing 
         #   target_net.
@@ -160,4 +162,5 @@ for i in range(600):
                     target_state_dict[key] * 0.995)
         target_net.load_state_dict(target_state_dict)
     episode_durations.append(steps)
+    print(f"{i}   {lr_sch.get_last_lr()[0]}   {steps}   ", end="\r")
 print(episode_durations)
